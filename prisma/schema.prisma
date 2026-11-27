@@ -1,0 +1,133 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  admin
+  staff
+}
+
+enum MembershipStatus {
+  active
+  expired
+  cancelled
+}
+
+enum PaymentMethod {
+  cash
+  card
+  upi
+  bank_transfer
+}
+
+enum TransactionType {
+  new
+  renewal
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  role         UserRole @default(staff)
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  studentsCreated     Student[]     @relation("StudentCreator")
+  transactionsCreated Transaction[] @relation("TransactionCreator")
+
+  @@map("users")
+}
+
+model Student {
+  id        String   @id @default(cuid())
+  name      String
+  age       Int
+  phone     String
+  email     String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  createdBy String   @map("created_by")
+
+  creator          User             @relation("StudentCreator", fields: [createdBy], references: [id])
+  memberships      Membership[]
+  transactions     Transaction[]
+  renewalHistories RenewalHistory[]
+
+  @@index([phone])
+  @@index([email])
+  @@index([name])
+  @@map("students")
+}
+
+model Package {
+  id             String  @id @default(cuid())
+  name           String  @unique
+  durationMonths Int     @map("duration_months")
+  defaultPrice   Decimal @map("default_price") @db.Decimal(10, 2)
+  isCustom       Boolean @default(false) @map("is_custom")
+
+  memberships Membership[]
+
+  @@map("packages")
+}
+
+model Membership {
+  id           String           @id @default(cuid())
+  studentId    String           @map("student_id")
+  packageId    String           @map("package_id")
+  customMonths Int?             @map("custom_months")
+  startDate    DateTime         @map("start_date")
+  expiryDate   DateTime         @map("expiry_date")
+  status       MembershipStatus @default(active)
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  student          Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  package          Package          @relation(fields: [packageId], references: [id])
+  transactions     Transaction[]
+  renewalHistories RenewalHistory[]
+
+  @@index([expiryDate])
+  @@index([studentId, status])
+  @@map("memberships")
+}
+
+model Transaction {
+  id              String          @id @default(cuid())
+  studentId       String          @map("student_id")
+  membershipId    String          @map("membership_id")
+  amount          Decimal         @db.Decimal(10, 2)
+  paymentMethod   PaymentMethod   @default(cash) @map("payment_method")
+  type            TransactionType
+  createdBy       String          @map("created_by")
+  transactionDate DateTime        @default(now()) @map("transaction_date")
+
+  student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  creator    User       @relation("TransactionCreator", fields: [createdBy], references: [id])
+
+  @@index([transactionDate])
+  @@index([studentId])
+  @@map("transactions")
+}
+
+model RenewalHistory {
+  id             String   @id @default(cuid())
+  studentId      String   @map("student_id")
+  membershipId   String   @map("membership_id")
+  previousExpiry DateTime @map("previous_expiry")
+  newExpiry      DateTime @map("new_expiry")
+  renewedAt      DateTime @default(now()) @map("renewed_at")
+
+  student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@index([studentId])
+  @@index([renewedAt])
+  @@map("renewal_history")
+}
