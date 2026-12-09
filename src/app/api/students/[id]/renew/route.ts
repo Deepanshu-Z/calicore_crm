@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { startOfDay } from "date-fns";
-import { MembershipStatus, PaymentMethod, TransactionType } from "@prisma/client";
+import { MembershipStatus, TransactionType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { renewMembershipSchema } from "@/lib/validations";
 import { computeRenewedExpiryDate } from "@/lib/utils";
 import { getStudentProfile } from "@/lib/gym-queries";
+import { createFeeWithPayment, describeFee } from "@/lib/fees";
 
 export async function POST(
   request: Request,
@@ -89,16 +90,18 @@ export async function POST(
         membershipId = createdMembership.id;
       }
 
-      await tx.transaction.create({
-        data: {
-          studentId: student.id,
-          membershipId,
-          amount: parsed.data.amount,
-          paymentMethod: parsed.data.paymentMethod as PaymentMethod,
-          type: TransactionType.renewal,
-          createdBy: session.userId,
-          transactionDate: new Date(),
-        },
+      await createFeeWithPayment(tx, {
+        studentId: student.id,
+        membershipId,
+        packageId: pkg.id,
+        type: TransactionType.renewal,
+        description: describeFee(pkg.name, pkg.isCustom ? durationMonths : null, student.course),
+        totalFee: parsed.data.totalFee,
+        amountPaid: parsed.data.amount,
+        paymentMethod: parsed.data.paymentMethod,
+        billingDate: todayStart,
+        dueDate: parsed.data.paymentDueDate,
+        createdBy: session.userId,
       });
 
       await tx.renewalHistory.create({

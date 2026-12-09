@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { startOfDay } from "date-fns";
-import { MembershipStatus, PaymentMethod, TransactionType } from "@prisma/client";
+import { MembershipStatus, TransactionType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { createStudentSchema } from "@/lib/validations";
 import { getPaginatedStudents } from "@/lib/gym-queries";
+import { createFeeWithPayment, describeFee } from "@/lib/fees";
 
 export async function GET(request: Request) {
   const session = await getSessionUser();
@@ -57,7 +58,13 @@ export async function POST(request: Request) {
     const {
       name,
       age,
+      gender,
+      course,
+      heightCm,
+      weightKg,
+      totalFee,
       amount,
+      paymentDueDate,
       packageId,
       customMonths,
       phone,
@@ -98,36 +105,43 @@ export async function POST(request: Request) {
         data: {
           name,
           age,
+          gender,
+          course,
+          heightCm,
+          weightKg,
           phone,
           email,
           createdBy: session.userId,
         },
       });
 
+      const membershipCustomMonths = pkg.isCustom ? customMonths ?? 1 : null;
       const membership = await tx.membership.create({
         data: {
           studentId: student.id,
           packageId: pkg.id,
-          customMonths: pkg.isCustom ? customMonths ?? 1 : null,
+          customMonths: membershipCustomMonths,
           startDate: parsedStart,
           expiryDate: parsedExpiry,
           status: initialStatus,
         },
       });
 
-      const transaction = await tx.transaction.create({
-        data: {
-          studentId: student.id,
-          membershipId: membership.id,
-          amount,
-          paymentMethod: paymentMethod as PaymentMethod,
-          type: TransactionType.new,
-          createdBy: session.userId,
-          transactionDate: new Date(),
-        },
+      const fee = await createFeeWithPayment(tx, {
+        studentId: student.id,
+        membershipId: membership.id,
+        packageId: pkg.id,
+        type: TransactionType.new,
+        description: describeFee(pkg.name, membershipCustomMonths, course),
+        totalFee,
+        amountPaid: amount,
+        paymentMethod,
+        billingDate: parsedStart,
+        dueDate: paymentDueDate,
+        createdBy: session.userId,
       });
 
-      return { student, membership, transaction };
+      return { student, membership, fee };
     });
 
     return NextResponse.json({ id: created.student.id }, { status: 201 });

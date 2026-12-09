@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DatePicker } from "@/components/ui/date-picker";
+import { PAYMENT_METHOD_OPTIONS } from "@/lib/constants";
 import {
   computeRenewedExpiryDate,
   formatCurrency,
@@ -84,10 +85,16 @@ function RenewDialogForm({
   const [customMonths, setCustomMonths] = useState<number>(
     Math.max(1, defaultPkg?.durationMonths ?? 1)
   );
-  const [amount, setAmount] = useState<string>(
-    defaultPkg ? String(defaultPkg.defaultPrice) : "59"
+  const [totalFee, setTotalFee] = useState<string>(
+    defaultPkg ? String(defaultPkg.defaultPrice) : ""
   );
-  const [paymentMethod, setPaymentMethod] = useState<string>("card");
+  const [amount, setAmount] = useState<string>(
+    defaultPkg ? String(defaultPkg.defaultPrice) : ""
+  );
+  const [paymentDueDate, setPaymentDueDate] = useState<string>(
+    toDateInputValue(new Date())
+  );
+  const [paymentMethod, setPaymentMethod] = useState<string>("upi");
   const [expiryOverride, setExpiryOverride] = useState<string>(initialExpiry);
   const [submitting, setSubmitting] = useState(false);
 
@@ -100,6 +107,7 @@ function RenewDialogForm({
     setPackageId(nextPkgId);
     const pkg = packages.find((p) => p.id === nextPkgId);
     if (!pkg) return;
+    setTotalFee(String(pkg.defaultPrice));
     setAmount(String(pkg.defaultPrice));
     const months = pkg.isCustom ? customMonths : pkg.durationMonths;
     const currentExpiry = student.currentExpiry
@@ -124,9 +132,18 @@ function RenewDialogForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const numericAmount = parseFloat(amount);
-    if (Number.isNaN(numericAmount) || numericAmount <= 0) {
-      toast.error("Enter a valid renewal amount greater than 0");
+    const numericFee = parseFloat(totalFee);
+    const numericAmount = parseFloat(amount || "0");
+    if (Number.isNaN(numericFee) || numericFee <= 0) {
+      toast.error("Enter a total fee greater than 0");
+      return;
+    }
+    if (Number.isNaN(numericAmount) || numericAmount < 0) {
+      toast.error("Amount paid cannot be negative");
+      return;
+    }
+    if (numericAmount > numericFee) {
+      toast.error("Amount paid cannot exceed the total fee");
       return;
     }
 
@@ -138,8 +155,10 @@ function RenewDialogForm({
         body: JSON.stringify({
           packageId,
           customMonths: selectedPackage?.isCustom ? customMonths : undefined,
+          totalFee: numericFee,
           amount: numericAmount,
           paymentMethod,
+          paymentDueDate: numericAmount < numericFee ? paymentDueDate : undefined,
           customExpiryDate: expiryOverride || undefined,
         }),
       });
@@ -157,6 +176,8 @@ function RenewDialogForm({
       setSubmitting(false);
     }
   };
+
+  const balance = Math.max(0, (parseFloat(totalFee) || 0) - (parseFloat(amount) || 0));
 
   const isCurrentlyActive =
     student.currentExpiry &&
@@ -219,14 +240,25 @@ function RenewDialogForm({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <Label>Amount Paid (₹)</Label>
+            <Label>Total Fee (₹)</Label>
             <Input
               type="number"
               step="0.01"
               min="0.01"
+              value={totalFee}
+              onChange={(e) => setTotalFee(e.target.value)}
+              required
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Paid Now (₹)</Label>
+            <Input
+              type="number"
+              step="0.01"
+              min="0"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              required
+              placeholder="0 if unpaid"
             />
           </div>
 
@@ -237,14 +269,27 @@ function RenewDialogForm({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="card">Card</SelectItem>
-                <SelectItem value="cash">Cash</SelectItem>
-                <SelectItem value="upi">UPI</SelectItem>
-                <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                {PAYMENT_METHOD_OPTIONS.map((p) => (
+                  <SelectItem key={p.value} value={p.value}>
+                    {p.label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
+          {balance > 0 && (
+            <div className="space-y-1.5">
+              <Label>Balance Due Date</Label>
+              <DatePicker value={paymentDueDate} onChange={setPaymentDueDate} />
+            </div>
+          )}
         </div>
+
+        {balance > 0 && (
+          <p className="rounded-md border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-xs text-amber-200">
+            {formatCurrency(balance)} will be added to Pending Payments.
+          </p>
+        )}
 
         <div className="space-y-1.5">
           <Label className="flex items-center gap-1.5">

@@ -5,8 +5,13 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
+  Briefcase,
   Dumbbell,
+  IndianRupee,
+  LineChart,
   LogOut,
+  MessageCircle,
+  Receipt,
   ShieldCheck,
   UserPlus,
   Users,
@@ -28,26 +33,40 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { SessionPayload } from "@/lib/auth";
 
-const NAV_ITEMS = [
+interface NavItem {
+  title: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  adminOnly?: boolean;
+}
+
+const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
   {
-    title: "Add Student",
-    href: "/",
-    icon: UserPlus,
-    match: (pathname: string) => pathname === "/",
+    title: "Members",
+    items: [
+      { title: "Add Student", href: "/", icon: UserPlus },
+      { title: "Students Data", href: "/students-data", icon: Users },
+      { title: "Pending Payments", href: "/payments", icon: IndianRupee },
+    ],
   },
   {
-    title: "Students Data",
-    href: "/students-data",
-    icon: Users,
-    match: (pathname: string) => pathname.startsWith("/students-data"),
+    title: "Finance",
+    items: [
+      { title: "Profit & Loss", href: "/profit-loss", icon: LineChart, adminOnly: true },
+      { title: "Expenses", href: "/expenses", icon: Receipt },
+      { title: "Staff & Salaries", href: "/staff", icon: Briefcase, adminOnly: true },
+      { title: "Analytics", href: "/analytics", icon: BarChart3 },
+    ],
   },
   {
-    title: "Analytics",
-    href: "/analytics",
-    icon: BarChart3,
-    match: (pathname: string) => pathname.startsWith("/analytics"),
+    title: "Automation",
+    items: [{ title: "WhatsApp Alerts", href: "/notifications", icon: MessageCircle, adminOnly: true }],
   },
 ];
+
+function isActivePath(pathname: string, href: string) {
+  return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+}
 
 function SidebarNavContent({ user }: { user: SessionPayload }) {
   const pathname = usePathname();
@@ -87,30 +106,38 @@ function SidebarNavContent({ user }: { user: SessionPayload }) {
         </Link>
       </SidebarHeader>
 
-      <SidebarContent>
-        <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500">
-          Operations
-        </div>
-        <SidebarMenu>
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = item.match(pathname);
-            return (
-              <SidebarMenuItem key={item.href}>
-                <Link
-                  href={item.href}
-                  onClick={() => setMobileOpen(false)}
-                  className="block"
-                >
-                  <SidebarMenuButton isActive={active} type="button">
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.title}</span>
-                  </SidebarMenuButton>
-                </Link>
-              </SidebarMenuItem>
-            );
-          })}
-        </SidebarMenu>
+      <SidebarContent className="space-y-5">
+        {NAV_SECTIONS.map((section) => {
+          const items = section.items.filter((i) => !i.adminOnly || user.role === "admin");
+          if (items.length === 0) return null;
+          return (
+            <div key={section.title}>
+              <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500">
+                {section.title}
+              </div>
+              <SidebarMenu>
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const active = isActivePath(pathname, item.href);
+                  return (
+                    <SidebarMenuItem key={item.href}>
+                      <Link
+                        href={item.href}
+                        onClick={() => setMobileOpen(false)}
+                        className="block"
+                      >
+                        <SidebarMenuButton isActive={active} type="button">
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span>{item.title}</span>
+                        </SidebarMenuButton>
+                      </Link>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </div>
+          );
+        })}
       </SidebarContent>
 
       <SidebarFooter>

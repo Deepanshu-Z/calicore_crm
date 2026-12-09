@@ -56,3 +56,31 @@ export function computeRenewedExpiryDate(
   const anchor = currentExpiry >= today ? currentExpiry : today;
   return addMonths(anchor, Math.max(1, durationMonths));
 }
+
+/** Downloads rows as a CSV file in the browser (values are quoted and escaped). */
+export function downloadCsv(filename: string, header: string[], rows: (string | number | null | undefined)[][]) {
+  const escape = (v: string | number | null | undefined) => {
+    const s = v === null || v === undefined ? "" : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = [header, ...rows].map((r) => r.map(escape).join(",")).join("\n");
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/** "2026-12" -> "December 2026" */
+export function formatMonthKey(month: string, pattern = "MMMM yyyy"): string {
+  const [y, m] = month.split("-").map(Number);
+  return format(new Date(y, (m || 1) - 1, 1), pattern);
+}
+
+/** Shifts a "YYYY-MM" key by n months. */
+export function shiftMonthKey(month: string, delta: number): string {
+  const [y, m] = month.split("-").map(Number);
+  return format(addMonths(new Date(y, (m || 1) - 1, 1), delta), "yyyy-MM");
+}

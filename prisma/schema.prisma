@@ -28,6 +28,37 @@ enum PaymentMethod {
 enum TransactionType {
   new
   renewal
+  installment
+}
+
+enum Gender {
+  male
+  female
+  other
+}
+
+enum Course {
+  calisthenics
+  gymnastics
+  mma
+  yoga
+}
+
+enum ExpenseStatus {
+  paid
+  unpaid
+}
+
+enum NotificationKind {
+  expiry_reminder
+  expired
+  test
+}
+
+enum NotificationStatus {
+  pending
+  sent
+  failed
 }
 
 model User {
@@ -38,8 +69,11 @@ model User {
   passwordHash String   @map("password_hash")
   createdAt    DateTime @default(now()) @map("created_at")
 
-  studentsCreated     Student[]     @relation("StudentCreator")
-  transactionsCreated Transaction[] @relation("TransactionCreator")
+  studentsCreated     Student[]       @relation("StudentCreator")
+  transactionsCreated Transaction[]   @relation("TransactionCreator")
+  feesCreated         StudentFee[]    @relation("FeeCreator")
+  expensesCreated     Expense[]       @relation("ExpenseCreator")
+  salaryPaymentsMade  SalaryPayment[] @relation("SalaryPaymentCreator")
 
   @@map("users")
 }
@@ -50,6 +84,10 @@ model Student {
   age       Int
   phone     String
   email     String   @unique
+  gender    Gender?
+  heightCm  Float?   @map("height_cm")
+  weightKg  Float?   @map("weight_kg")
+  course    Course?
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   createdBy String   @map("created_by")
@@ -58,6 +96,7 @@ model Student {
   memberships      Membership[]
   transactions     Transaction[]
   renewalHistories RenewalHistory[]
+  fees             StudentFee[]
 
   @@index([phone])
   @@index([email])
@@ -73,6 +112,7 @@ model Package {
   isCustom       Boolean @default(false) @map("is_custom")
 
   memberships Membership[]
+  fees        StudentFee[]
 
   @@map("packages")
 }
@@ -91,6 +131,7 @@ model Membership {
   package          Package          @relation(fields: [packageId], references: [id])
   transactions     Transaction[]
   renewalHistories RenewalHistory[]
+  fees             StudentFee[]
 
   @@index([expiryDate])
   @@index([studentId, status])
@@ -104,15 +145,18 @@ model Transaction {
   amount          Decimal         @db.Decimal(10, 2)
   paymentMethod   PaymentMethod   @default(cash) @map("payment_method")
   type            TransactionType
+  feeId           String?         @map("fee_id")
   createdBy       String          @map("created_by")
   transactionDate DateTime        @default(now()) @map("transaction_date")
 
-  student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
-  creator    User       @relation("TransactionCreator", fields: [createdBy], references: [id])
+  student    Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  membership Membership  @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  fee        StudentFee? @relation(fields: [feeId], references: [id], onDelete: SetNull)
+  creator    User        @relation("TransactionCreator", fields: [createdBy], references: [id])
 
   @@index([transactionDate])
   @@index([studentId])
+  @@index([feeId])
   @@map("transactions")
 }
 
@@ -130,4 +174,137 @@ model RenewalHistory {
   @@index([studentId])
   @@index([renewedAt])
   @@map("renewal_history")
+}
+
+/// A fee raised against a student for one enrollment or renewal period.
+/// Amount paid / remaining balance / status are derived from linked Transactions.
+model StudentFee {
+  id           String          @id @default(cuid())
+  studentId    String          @map("student_id")
+  membershipId String          @map("membership_id")
+  packageId    String          @map("package_id")
+  type         TransactionType
+  description  String
+  totalAmount  Decimal         @map("total_amount") @db.Decimal(10, 2)
+  billingDate  DateTime        @map("billing_date")
+  dueDate      DateTime        @map("due_date")
+  createdBy    String          @map("created_by")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  student    Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  membership Membership    @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  package    Package       @relation(fields: [packageId], references: [id])
+  creator    User          @relation("FeeCreator", fields: [createdBy], references: [id])
+  payments   Transaction[]
+
+  @@index([studentId])
+  @@index([billingDate])
+  @@index([dueDate])
+  @@map("student_fees")
+}
+
+model Expense {
+  id          String         @id @default(cuid())
+  name        String
+  category    String
+  amount      Decimal        @db.Decimal(12, 2)
+  expenseDate DateTime       @map("expense_date")
+  status      ExpenseStatus  @default(paid)
+  paymentMode PaymentMethod? @map("payment_mode")
+  description String?
+  createdBy   String         @map("created_by")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  creator User @relation("ExpenseCreator", fields: [createdBy], references: [id])
+
+  @@index([expenseDate])
+  @@index([category])
+  @@map("expenses")
+}
+
+/// Aadhaar and bank details are stored AES-256-GCM encrypted (see src/lib/crypto.ts).
+/// Only the last 4 digits are kept in clear text for masked display.
+model Employee {
+  id                   String   @id @default(cuid())
+  name                 String
+  age                  Int
+  phone                String?
+  designation          String?
+  dateOfJoining        DateTime @map("date_of_joining")
+  monthlySalary        Decimal  @map("monthly_salary") @db.Decimal(10, 2)
+  aadhaarEncrypted     String?  @map("aadhaar_encrypted")
+  aadhaarLast4         String?  @map("aadhaar_last4")
+  bankDetailsEncrypted String?  @map("bank_details_encrypted")
+  bankAccountLast4     String?  @map("bank_account_last4")
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  salaryRecords SalaryRecord[]
+
+  @@index([name])
+  @@map("employees")
+}
+
+/// One payroll row per employee per month ("YYYY-MM").
+/// Amount paid / remaining / paid flag / payment date are derived from SalaryPayment rows.
+model SalaryRecord {
+  id          String   @id @default(cuid())
+  employeeId  String   @map("employee_id")
+  month       String   @db.VarChar(7)
+  totalSalary Decimal  @map("total_salary") @db.Decimal(10, 2)
+  leavesTaken Int      @default(0) @map("leaves_taken")
+  notes       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  employee Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  payments SalaryPayment[]
+
+  @@unique([employeeId, month])
+  @@index([month])
+  @@map("salary_records")
+}
+
+model SalaryPayment {
+  id             String        @id @default(cuid())
+  salaryRecordId String        @map("salary_record_id")
+  amount         Decimal       @db.Decimal(10, 2)
+  paymentDate    DateTime      @map("payment_date")
+  paymentMode    PaymentMethod @default(bank_transfer) @map("payment_mode")
+  note           String?
+  createdBy      String        @map("created_by")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  salaryRecord SalaryRecord @relation(fields: [salaryRecordId], references: [id], onDelete: Cascade)
+  creator      User         @relation("SalaryPaymentCreator", fields: [createdBy], references: [id])
+
+  @@index([paymentDate])
+  @@map("salary_payments")
+}
+
+/// WhatsApp alert log. The unique key makes each (membership, alert kind, expiry date)
+/// alert send at most once, even if the scheduler and the cron endpoint both run.
+model NotificationLog {
+  id           String             @id @default(cuid())
+  kind         NotificationKind
+  studentId    String?            @map("student_id")
+  studentName  String?            @map("student_name")
+  membershipId String?            @map("membership_id")
+  expiryDate   DateTime?          @map("expiry_date")
+  recipient    String
+  message      String
+  status       NotificationStatus @default(pending)
+  attempts     Int                @default(0)
+  error        String?
+  sentAt       DateTime?          @map("sent_at")
+  createdAt    DateTime           @default(now()) @map("created_at")
+  updatedAt    DateTime           @updatedAt @map("updated_at")
+
+  @@unique([membershipId, kind, expiryDate])
+  @@index([createdAt])
+  @@index([studentId])
+  @@map("notification_logs")
 }

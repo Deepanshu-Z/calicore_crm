@@ -1,8 +1,78 @@
-import { PrismaClient, MembershipStatus, PaymentMethod, TransactionType, UserRole } from "@prisma/client";
+import {
+  PrismaClient,
+  Course,
+  ExpenseStatus,
+  Gender,
+  MembershipStatus,
+  PaymentMethod,
+  TransactionType,
+  UserRole,
+} from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { addDays, addMonths, startOfDay, subDays, subMonths } from "date-fns";
+import { addDays, addMonths, format, setDate, startOfDay, startOfMonth, subDays, subMonths } from "date-fns";
+import { encryptField, isEncryptionConfigured, lastFour } from "../src/lib/crypto";
 
 const prisma = new PrismaClient();
+
+const COURSE_LABELS: Record<Course, string> = {
+  calisthenics: "Calisthenics",
+  gymnastics: "Gymnastics",
+  mma: "MMA",
+  yoga: "Yoga",
+};
+const COURSES: Course[] = [Course.calisthenics, Course.gymnastics, Course.mma, Course.yoga];
+
+/** Fraction of the fee these demo students have paid so far (everyone else paid in full). */
+const PARTIALLY_PAID: Record<string, number> = {
+  "Zara Patel": 0.5,
+  "Ethan Morales": 0,
+  "Devon Brooks": 0.75,
+  "Julian Mercer": 0.6,
+  "Nadia Kowalski": 0.5,
+};
+
+/** Creates a fee and, if anything was paid, the payment linked to it. */
+async function createFee(input: {
+  studentId: string;
+  membershipId: string;
+  packageId: string;
+  type: TransactionType;
+  description: string;
+  total: number;
+  paid: number;
+  date: Date;
+  dueDate: Date;
+  method: PaymentMethod;
+  createdBy: string;
+}) {
+  const fee = await prisma.studentFee.create({
+    data: {
+      studentId: input.studentId,
+      membershipId: input.membershipId,
+      packageId: input.packageId,
+      type: input.type,
+      description: input.description,
+      totalAmount: input.total,
+      billingDate: startOfDay(input.date),
+      dueDate: startOfDay(input.dueDate),
+      createdBy: input.createdBy,
+    },
+  });
+  if (input.paid > 0) {
+    await prisma.transaction.create({
+      data: {
+        studentId: input.studentId,
+        membershipId: input.membershipId,
+        feeId: fee.id,
+        amount: input.paid,
+        paymentMethod: input.method,
+        type: input.type,
+        createdBy: input.createdBy,
+        transactionDate: input.date,
+      },
+    });
+  }
+}
 
 async function main() {
   console.log("Seeding Calicore Gym CRM database...");
@@ -64,7 +134,13 @@ async function main() {
   }
 
   // Clear existing operational records for idempotent re-seeding
+  await prisma.notificationLog.deleteMany();
+  await prisma.salaryPayment.deleteMany();
+  await prisma.salaryRecord.deleteMany();
+  await prisma.employee.deleteMany();
+  await prisma.expense.deleteMany();
   await prisma.renewalHistory.deleteMany();
+  await prisma.studentFee.deleteMany();
   await prisma.transaction.deleteMany();
   await prisma.membership.deleteMany();
   await prisma.student.deleteMany();
@@ -340,18 +416,26 @@ async function main() {
     },
   ];
 
-  for (const s of seedStudents) {
+  for (const [index, s] of seedStudents.entries()) {
     const pkg = packages[s.pkg];
+    const course = COURSES[index % COURSES.length];
+    const gender = index % 3 === 0 ? Gender.male : index % 3 === 1 ? Gender.female : Gender.other;
     const student = await prisma.student.create({
       data: {
         name: s.name,
         age: s.age,
         phone: s.phone,
         email: s.email,
+        gender,
+        course,
+        heightCm: 155 + ((index * 7) % 35),
+        weightKg: 50 + ((index * 5) % 35),
         createdBy: s.createdBy,
         createdAt: s.txDate,
       },
     });
+    const description = `${s.pkg} · ${COURSE_LABELS[course]}`;
+    const paidFraction = PARTIALLY_PAID[s.name] ?? 1;
 
     const membership = await prisma.membership.create({
       data: {
@@ -365,29 +449,33 @@ async function main() {
     });
 
     if (s.renewedFrom) {
-      // Seed an earlier initial transaction + renewal transaction & history
-      await prisma.transaction.create({
-        data: {
-          studentId: student.id,
-          membershipId: membership.id,
-          amount: pkg.defaultPrice,
-          paymentMethod: s.method,
-          type: TransactionType.new,
-          createdBy: s.createdBy,
-          transactionDate: subMonths(s.txDate, 1),
-        },
+      // Seed an earlier initial enrollment (paid in full) + a renewal & history
+      await createFee({
+        studentId: student.id,
+        membershipId: membership.id,
+        packageId: pkg.id,
+        type: TransactionType.new,
+        description,
+        total: pkg.defaultPrice,
+        paid: pkg.defaultPrice,
+        date: subMonths(s.txDate, 1),
+        dueDate: subMonths(s.txDate, 1),
+        method: s.method,
+        createdBy: s.createdBy,
       });
 
-      await prisma.transaction.create({
-        data: {
-          studentId: student.id,
-          membershipId: membership.id,
-          amount: s.amount,
-          paymentMethod: s.method,
-          type: TransactionType.renewal,
-          createdBy: s.createdBy,
-          transactionDate: s.txDate,
-        },
+      await createFee({
+        studentId: student.id,
+        membershipId: membership.id,
+        packageId: pkg.id,
+        type: TransactionType.renewal,
+        description,
+        total: s.amount,
+        paid: Math.round(s.amount * paidFraction),
+        date: s.txDate,
+        dueDate: addDays(s.txDate, 7),
+        method: s.method,
+        createdBy: s.createdBy,
       });
 
       await prisma.renewalHistory.create({
@@ -400,21 +488,125 @@ async function main() {
         },
       });
     } else {
-      await prisma.transaction.create({
-        data: {
-          studentId: student.id,
-          membershipId: membership.id,
-          amount: s.amount,
-          paymentMethod: s.method,
-          type: TransactionType.new,
-          createdBy: s.createdBy,
-          transactionDate: s.txDate,
-        },
+      await createFee({
+        studentId: student.id,
+        membershipId: membership.id,
+        packageId: pkg.id,
+        type: TransactionType.new,
+        description,
+        total: s.amount,
+        paid: Math.round(s.amount * paidFraction),
+        date: s.txDate,
+        dueDate: addDays(s.txDate, 7),
+        method: s.method,
+        createdBy: s.createdBy,
       });
     }
   }
 
-  console.log(`Seeded ${seedStudents.length} students, 5 packages, and 2 staff/admin users.`);
+  // 4. Expenses for the last three months (a couple of bills left unpaid this month)
+  const thisMonth = startOfMonth(today);
+  const expenseTemplates = [
+    { name: "Studio rent", category: "Rent", amount: 25000, day: 5, method: PaymentMethod.bank_transfer },
+    { name: "Electricity bill", category: "Electricity", amount: 4200, day: 12, method: PaymentMethod.upi },
+    { name: "Broadband", category: "Internet & Phone", amount: 999, day: 8, method: PaymentMethod.upi },
+    { name: "Cleaning supplies", category: "Cleaning & Supplies", amount: 1350, day: 3, method: PaymentMethod.cash },
+  ];
+  let expenseCount = 0;
+  for (let back = 2; back >= 0; back -= 1) {
+    const monthStart = subMonths(thisMonth, back);
+    for (const e of expenseTemplates) {
+      const date = setDate(monthStart, e.day);
+      if (date > today) continue;
+      const unpaid = back === 0 && e.category === "Electricity";
+      await prisma.expense.create({
+        data: {
+          name: `${e.name} (${format(monthStart, "MMM")})`,
+          category: e.category,
+          amount: e.amount,
+          expenseDate: date,
+          status: unpaid ? ExpenseStatus.unpaid : ExpenseStatus.paid,
+          paymentMode: unpaid ? null : e.method,
+          createdBy: admin.id,
+        },
+      });
+      expenseCount += 1;
+    }
+  }
+  await prisma.expense.create({
+    data: {
+      name: "Gymnastics rings & parallettes",
+      category: "Equipment",
+      amount: 8600,
+      expenseDate: subMonths(setDate(thisMonth, 18), 1),
+      status: ExpenseStatus.paid,
+      paymentMode: PaymentMethod.card,
+      description: "2 sets of rings, 3 pairs of parallettes",
+      createdBy: staff.id,
+    },
+  });
+  expenseCount += 1;
+
+  // 5. Staff with encrypted KYC/bank details + three months of payroll
+  const canEncrypt = isEncryptionConfigured();
+  const employeeDefs = [
+    { name: "Rohan Mehta", age: 29, designation: "Head Coach", salary: 30000, joined: subMonths(today, 14), aadhaar: "234567890123", account: "50100234567891", ifsc: "HDFC0001234", bank: "HDFC Bank" },
+    { name: "Ananya Iyer", age: 26, designation: "Yoga Instructor", salary: 22000, joined: subMonths(today, 8), aadhaar: "345678901234", account: "000123456789", ifsc: "SBIN0004567", bank: "State Bank of India" },
+    { name: "Imran Khan", age: 31, designation: "MMA Coach", salary: 26000, joined: subMonths(today, 5), aadhaar: "456789012345", account: "917010012345678", ifsc: "UTIB0000123", bank: "Axis Bank" },
+  ];
+  for (const e of employeeDefs) {
+    const sensitive = canEncrypt
+      ? {
+          aadhaarEncrypted: encryptField(e.aadhaar),
+          aadhaarLast4: lastFour(e.aadhaar),
+          bankDetailsEncrypted: encryptField(
+            JSON.stringify({ accountHolderName: e.name, bankName: e.bank, accountNumber: e.account, ifsc: e.ifsc })
+          ),
+          bankAccountLast4: lastFour(e.account),
+        }
+      : {};
+    const employee = await prisma.employee.create({
+      data: {
+        name: e.name,
+        age: e.age,
+        designation: e.designation,
+        dateOfJoining: startOfDay(e.joined),
+        monthlySalary: e.salary,
+        ...sensitive,
+      },
+    });
+    for (let back = 2; back >= 0; back -= 1) {
+      const monthStart = subMonths(thisMonth, back);
+      const record = await prisma.salaryRecord.create({
+        data: {
+          employeeId: employee.id,
+          month: format(monthStart, "yyyy-MM"),
+          totalSalary: e.salary,
+          leavesTaken: (e.age + back) % 3,
+        },
+      });
+      // Past months paid in full on the 1st of the next month; this month only an advance.
+      const paidAmount = back === 0 ? Math.round(e.salary * 0.3) : e.salary;
+      const paidOn = back === 0 ? setDate(thisMonth, Math.min(5, today.getDate())) : startOfMonth(addMonths(monthStart, 1));
+      await prisma.salaryPayment.create({
+        data: {
+          salaryRecordId: record.id,
+          amount: paidAmount,
+          paymentDate: paidOn,
+          paymentMode: PaymentMethod.bank_transfer,
+          note: back === 0 ? "Advance" : null,
+          createdBy: admin.id,
+        },
+      });
+    }
+  }
+  if (!canEncrypt) {
+    console.warn("DATA_ENCRYPTION_KEY not set: seeded employees without Aadhaar/bank details.");
+  }
+
+  console.log(
+    `Seeded ${seedStudents.length} students, 5 packages, ${expenseCount} expenses, ${employeeDefs.length} employees, and 2 staff/admin users.`
+  );
 }
 
 main()

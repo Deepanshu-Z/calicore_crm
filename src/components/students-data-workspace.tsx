@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useState } from "react";
-import { AlertTriangle, Clock, Eye, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, Clock, Eye, MessageCircle, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -23,8 +23,28 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { RenewDialog, type PackageOption } from "@/components/renew-dialog";
 import { StudentProfileSheet } from "@/components/student-profile-sheet";
-import type { ExpiryStudentItem } from "@/lib/gym-queries";
-import { formatDateDisplay } from "@/lib/utils";
+import type { AlertState, ExpiryStudentItem } from "@/lib/gym-queries";
+import { NEAR_EXPIRY_DAYS, courseLabel } from "@/lib/constants";
+import { formatCurrency, formatDateDisplay } from "@/lib/utils";
+
+function AlertBadge({ state }: { state: AlertState }) {
+  if (state === "sent") {
+    return (
+      <Badge variant="success" className="whitespace-nowrap">
+        <Check className="h-3 w-3" /> Sent
+      </Badge>
+    );
+  }
+  if (state === "failed") {
+    return (
+      <Badge variant="destructive" className="whitespace-nowrap">
+        <X className="h-3 w-3" /> Failed
+      </Badge>
+    );
+  }
+  if (state === "pending") return <Badge variant="secondary">Sending…</Badge>;
+  return <span className="text-xs text-muted-foreground">Not yet</span>;
+}
 
 interface StudentsDataWorkspaceProps {
   initialData: {
@@ -77,12 +97,17 @@ export function StudentsDataWorkspace({
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead>Student</TableHead>
-            <TableHead>Phone</TableHead>
-            <TableHead>Email</TableHead>
+            <TableHead>Contact</TableHead>
             <TableHead>Package</TableHead>
             <TableHead>Expiry Date</TableHead>
             <TableHead>
               {mode === "near" ? "Days Remaining" : "Days Overdue"}
+            </TableHead>
+            <TableHead>Pending</TableHead>
+            <TableHead>
+              <span className="inline-flex items-center gap-1">
+                <MessageCircle className="h-3 w-3" /> Alert
+              </span>
             </TableHead>
             <TableHead className="text-right">Actions</TableHead>
           </TableRow>
@@ -91,7 +116,7 @@ export function StudentsDataWorkspace({
           {items.length === 0 ? (
             <TableRow>
               <TableCell
-                colSpan={7}
+                colSpan={8}
                 className="h-28 text-center text-muted-foreground"
               >
                 No members in this category right now.
@@ -102,12 +127,15 @@ export function StudentsDataWorkspace({
               const overdueDays = Math.abs(item.daysDelta);
               return (
                 <TableRow key={item.id}>
-                  <TableCell className="font-semibold text-foreground">
-                    {item.name}
+                  <TableCell>
+                    <p className="font-semibold text-foreground whitespace-nowrap">{item.name}</p>
+                    <p className="text-xs text-muted-foreground">{courseLabel(item.course)}</p>
                   </TableCell>
-                  <TableCell className="text-zinc-300">{item.phone}</TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {item.email}
+                  <TableCell>
+                    <div className="text-xs space-y-0.5">
+                      <p className="text-zinc-200 whitespace-nowrap">{item.phone}</p>
+                      <p className="text-muted-foreground">{item.email}</p>
+                    </div>
                   </TableCell>
                   <TableCell>
                     <Badge variant="secondary">{item.packageName}</Badge>
@@ -127,6 +155,18 @@ export function StudentsDataWorkspace({
                         {overdueDays} day{overdueDays === 1 ? "" : "s"} overdue
                       </Badge>
                     )}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    {item.pendingAmount > 0 ? (
+                      <span className="font-semibold text-amber-300">
+                        {formatCurrency(item.pendingAmount)}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Nil</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <AlertBadge state={item.alertState} />
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="inline-flex items-center gap-2">
@@ -200,7 +240,7 @@ export function StudentsDataWorkspace({
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-2 text-amber-300 font-semibold uppercase text-xs tracking-wider">
               <Clock className="h-4 w-4" />
-              Near Expiry (Next 7 Days)
+              Near Expiry (Next {NEAR_EXPIRY_DAYS} Days)
             </CardDescription>
             <CardTitle className="font-display text-4xl text-foreground">
               {data.nearExpiry.length}
@@ -237,10 +277,10 @@ export function StudentsDataWorkspace({
           <Card>
             <CardHeader>
               <CardTitle className="font-display text-2xl tracking-wider">
-                EXPIRING WITHIN 7 DAYS
+                EXPIRING WITHIN {NEAR_EXPIRY_DAYS} DAYS
               </CardTitle>
               <CardDescription>
-                Proactively remind these members before their package lapses.
+                A WhatsApp reminder is sent to you automatically {NEAR_EXPIRY_DAYS} days before each plan expires.
               </CardDescription>
             </CardHeader>
             <CardContent>{renderTable(data.nearExpiry, "near")}</CardContent>
@@ -254,7 +294,7 @@ export function StudentsDataWorkspace({
                 EXPIRED MEMBERSHIPS
               </CardTitle>
               <CardDescription>
-                All members whose package expiry date has already passed.
+                All members whose package expiry date has already passed. You get a WhatsApp alert when each plan expires.
               </CardDescription>
             </CardHeader>
             <CardContent>{renderTable(data.expired, "expired")}</CardContent>

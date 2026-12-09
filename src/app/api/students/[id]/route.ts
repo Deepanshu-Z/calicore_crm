@@ -74,6 +74,11 @@ export async function PATCH(
           age: parsed.data.age,
           phone: parsed.data.phone,
           email: parsed.data.email,
+          // undefined leaves a field unchanged; null clears it
+          gender: parsed.data.gender,
+          course: parsed.data.course,
+          heightCm: parsed.data.heightCm,
+          weightKg: parsed.data.weightKg,
         },
       });
 

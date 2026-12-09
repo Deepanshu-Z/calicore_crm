@@ -5,11 +5,13 @@ import {
   Calendar,
   CreditCard,
   History,
+  IndianRupee,
   Mail,
   Phone,
   RefreshCw,
   Save,
   User,
+  Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -26,6 +28,16 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { DatePicker } from "@/components/ui/date-picker";
 import { RenewDialog, type PackageOption } from "@/components/renew-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { RecordFeePaymentDialog, type FeePaymentTarget } from "@/components/fee-dialogs";
+import { FeeStatusBadge } from "@/components/finance/shared";
+import { COURSE_OPTIONS, GENDER_OPTIONS, NEAR_EXPIRY_DAYS } from "@/lib/constants";
 import {
   formatCurrency,
   formatDateDisplay,
@@ -60,6 +72,12 @@ export function StudentProfileSheet({
   const [email, setEmail] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
   const [price, setPrice] = useState("");
+  const [gender, setGender] = useState("");
+  const [course, setCourse] = useState("");
+  const [heightCm, setHeightCm] = useState("");
+  const [weightKg, setWeightKg] = useState("");
+  const [payTarget, setPayTarget] = useState<FeePaymentTarget | null>(null);
+  const [payOpen, setPayOpen] = useState(false);
 
   const applyProfile = useCallback((data: StudentProfileDetail) => {
     setProfile(data);
@@ -73,6 +91,10 @@ export function StudentProfileSheet({
     setPrice(
       data.transactions[0] ? String(data.transactions[0].amount) : ""
     );
+    setGender(data.gender ?? "");
+    setCourse(data.course ?? "");
+    setHeightCm(data.heightCm != null ? String(data.heightCm) : "");
+    setWeightKg(data.weightKg != null ? String(data.weightKg) : "");
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -121,6 +143,10 @@ export function StudentProfileSheet({
           age: Number(age),
           phone,
           email,
+          gender: gender || null,
+          course: course || null,
+          heightCm: heightCm ? Number(heightCm) : null,
+          weightKg: weightKg ? Number(weightKg) : null,
           expiryDate: expiryDate || undefined,
           amount: price ? Number(price) : undefined,
         }),
@@ -158,7 +184,7 @@ export function StudentProfileSheet({
                   variant={
                     profile.membership.status === "expired"
                       ? "destructive"
-                      : daysDelta !== null && daysDelta <= 7
+                      : daysDelta !== null && daysDelta <= NEAR_EXPIRY_DAYS
                         ? "warning"
                         : "success"
                   }
@@ -166,7 +192,7 @@ export function StudentProfileSheet({
                 >
                   {profile.membership.status === "expired"
                     ? `Expired (${Math.abs(daysDelta ?? 0)}d ago)`
-                    : daysDelta !== null && daysDelta <= 7
+                    : daysDelta !== null && daysDelta <= NEAR_EXPIRY_DAYS
                       ? `Expiring in ${daysDelta}d`
                       : "Active"}
                 </Badge>
@@ -265,6 +291,58 @@ export function StudentProfileSheet({
                       required
                     />
                   </div>
+                  <div className="space-y-1.5">
+                    <Label>Gender</Label>
+                    <Select value={gender} onValueChange={setGender}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Not set" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {GENDER_OPTIONS.map((g) => (
+                          <SelectItem key={g.value} value={g.value}>
+                            {g.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Course</Label>
+                    <Select value={course} onValueChange={setCourse}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Not set" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {COURSE_OPTIONS.map((c) => (
+                          <SelectItem key={c.value} value={c.value}>
+                            {c.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Height (cm)</Label>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min={50}
+                      max={250}
+                      value={heightCm}
+                      onChange={(e) => setHeightCm(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Weight (kg)</Label>
+                    <Input
+                      type="number"
+                      step="0.1"
+                      min={10}
+                      max={300}
+                      value={weightKg}
+                      onChange={(e) => setWeightKg(e.target.value)}
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -278,7 +356,7 @@ export function StudentProfileSheet({
                   )}
                   <div className="space-y-1.5">
                     <Label className="flex items-center gap-1">
-                      <CreditCard className="h-3 w-3" /> Latest Paid Price (₹)
+                      <CreditCard className="h-3 w-3" /> Latest Payment Amount (₹)
                     </Label>
                     <Input
                       type="number"
@@ -298,6 +376,77 @@ export function StudentProfileSheet({
                   </Button>
                 </div>
               </form>
+
+              <Separator />
+
+              {/* Fees & Dues */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                    <Wallet className="h-3.5 w-3.5 text-primary" />
+                    Fees & Dues ({profile.fees.length})
+                  </h4>
+                  {profile.outstanding > 0 ? (
+                    <Badge variant="warning">Due {formatCurrency(profile.outstanding)}</Badge>
+                  ) : (
+                    profile.fees.length > 0 && <Badge variant="success">No dues</Badge>
+                  )}
+                </div>
+                {profile.fees.length === 0 ? (
+                  <p className="text-xs text-muted-foreground rounded-lg border border-border/70 bg-[#0d0e12] p-3">
+                    No fee records yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {profile.fees.map((fee) => (
+                      <div
+                        key={fee.id}
+                        className="rounded-lg border border-border/70 bg-[#0d0e12] px-3.5 py-3 text-xs space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-zinc-100">{fee.description}</span>
+                          <FeeStatusBadge status={fee.status} overdue={fee.isOverdue} />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+                          <span>
+                            {formatCurrency(fee.paid)} of {formatCurrency(fee.total)} paid
+                            {fee.remaining > 0 && (
+                              <>
+                                {" "}· due{" "}
+                                <span className={fee.isOverdue ? "text-red-400" : "text-zinc-200"}>
+                                  {formatDateDisplay(fee.dueDate)}
+                                </span>
+                              </>
+                            )}
+                          </span>
+                          {fee.remaining > 0 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="h-7"
+                              onClick={() => {
+                                setPayTarget({
+                                  feeId: fee.id,
+                                  studentName: profile.name,
+                                  description: fee.description,
+                                  total: fee.total,
+                                  paid: fee.paid,
+                                  remaining: fee.remaining,
+                                  dueDate: fee.dueDate,
+                                });
+                                setPayOpen(true);
+                              }}
+                            >
+                              <IndianRupee className="h-3 w-3" />
+                              Collect {formatCurrency(fee.remaining)}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <Separator />
 
@@ -375,6 +524,16 @@ export function StudentProfileSheet({
           ) : null}
         </SheetContent>
       </Sheet>
+
+      <RecordFeePaymentDialog
+        fee={payTarget}
+        open={payOpen}
+        onOpenChange={setPayOpen}
+        onSaved={() => {
+          refreshProfile();
+          onUpdated();
+        }}
+      />
 
       <RenewDialog
         open={renewOpen}

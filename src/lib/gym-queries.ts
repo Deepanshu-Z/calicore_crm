@@ -11,6 +11,9 @@ import {
   subMonths,
 } from "date-fns";
 import { MembershipStatus, Prisma } from "@prisma/client";
+import { NEAR_EXPIRY_DAYS, type FeeStatus } from "@/lib/constants";
+import { getOutstandingByStudent, summarizeFee } from "@/lib/fees";
+import { getAlertStatusForMemberships } from "@/lib/notifications";
 
 export interface StudentRow {
   id: string;
@@ -18,6 +21,10 @@ export interface StudentRow {
   age: number;
   phone: string;
   email: string;
+  gender: string | null;
+  course: string | null;
+  heightCm: number | null;
+  weightKg: number | null;
   createdAt: string;
   membership: {
     id: string;
@@ -30,6 +37,20 @@ export interface StudentRow {
     status: MembershipStatus;
   } | null;
   lastAmountPaid: number;
+  pendingAmount: number;
+}
+
+export interface StudentFeeItem {
+  id: string;
+  description: string;
+  type: string;
+  billingDate: string;
+  dueDate: string;
+  total: number;
+  paid: number;
+  remaining: number;
+  status: FeeStatus;
+  isOverdue: boolean;
 }
 
 export interface StudentProfileDetail {
@@ -38,6 +59,10 @@ export interface StudentProfileDetail {
   age: number;
   phone: string;
   email: string;
+  gender: string | null;
+  course: string | null;
+  heightCm: number | null;
+  weightKg: number | null;
   createdAt: string;
   updatedAt: string;
   createdByName: string;
@@ -65,6 +90,8 @@ export interface StudentProfileDetail {
     newExpiry: string;
     renewedAt: string;
   }[];
+  fees: StudentFeeItem[];
+  outstanding: number;
 }
 
 /**
@@ -162,6 +189,8 @@ export async function getPaginatedStudents(params: {
     }),
   ]);
 
+  const outstanding = await getOutstandingByStudent(students.map((s) => s.id));
+
   const rows: StudentRow[] = students.map((s) => {
     const latest = s.memberships[0] ?? null;
     const lastTx = s.transactions[0] ?? null;
@@ -171,6 +200,10 @@ export async function getPaginatedStudents(params: {
       age: s.age,
       phone: s.phone,
       email: s.email,
+      gender: s.gender,
+      course: s.course,
+      heightCm: s.heightCm,
+      weightKg: s.weightKg,
       createdAt: s.createdAt.toISOString(),
       membership: latest
         ? {
@@ -187,6 +220,7 @@ export async function getPaginatedStudents(params: {
           }
         : null,
       lastAmountPaid: lastTx ? Number(lastTx.amount) : 0,
+      pendingAmount: outstanding.get(s.id) ?? 0,
     };
   });
 
@@ -220,12 +254,32 @@ export async function getStudentProfile(
       renewalHistories: {
         orderBy: { renewedAt: "desc" },
       },
+      fees: {
+        orderBy: { billingDate: "desc" },
+        include: { payments: { select: { amount: true, transactionDate: true } } },
+      },
     },
   });
 
   if (!student) return null;
 
   const latest = student.memberships[0] ?? null;
+  const todayStart = startOfDay(new Date());
+  const fees: StudentFeeItem[] = student.fees.map((f) => {
+    const s = summarizeFee(f);
+    return {
+      id: f.id,
+      description: f.description,
+      type: f.type,
+      billingDate: f.billingDate.toISOString(),
+      dueDate: f.dueDate.toISOString(),
+      total: s.total,
+      paid: s.paid,
+      remaining: s.remaining,
+      status: s.status,
+      isOverdue: s.remaining > 0 && f.dueDate < todayStart,
+    };
+  });
 
   return {
     id: student.id,
@@ -233,6 +287,10 @@ export async function getStudentProfile(
     age: student.age,
     phone: student.phone,
     email: student.email,
+    gender: student.gender,
+    course: student.course,
+    heightCm: student.heightCm,
+    weightKg: student.weightKg,
     createdAt: student.createdAt.toISOString(),
     updatedAt: student.updatedAt.toISOString(),
     createdByName: student.creator.name,
@@ -265,8 +323,12 @@ export async function getStudentProfile(
       newExpiry: r.newExpiry.toISOString(),
       renewedAt: r.renewedAt.toISOString(),
     })),
+    fees,
+    outstanding: fees.reduce((sum, f) => sum + f.remaining, 0),
   };
 }
+
+export type AlertState = "sent" | "failed" | "pending" | "none";
 
 export interface ExpiryStudentItem {
   id: string;
@@ -274,17 +336,21 @@ export interface ExpiryStudentItem {
   name: string;
   phone: string;
   email: string;
+  course: string | null;
   packageId: string;
   packageName: string;
   expiryDate: string;
   daysDelta: number; // >= 0 for near expiry, < 0 for expired/overdue
+  pendingAmount: number;
+  /** WhatsApp alert state for this list's alert kind and the current expiry date. */
+  alertState: AlertState;
 }
 
 export async function getStudentsDataByExpiry() {
   await syncExpiredMemberships();
 
   const todayStart = startOfDay(new Date());
-  const sevenDaysEnd = endOfDay(addDays(todayStart, 7));
+  const nearExpiryEnd = endOfDay(addDays(todayStart, NEAR_EXPIRY_DAYS));
 
   const students = await prisma.student.findMany({
     include: {
@@ -297,6 +363,13 @@ export async function getStudentsDataByExpiry() {
     orderBy: { name: "asc" },
   });
 
+  const [outstanding, alertMap] = await Promise.all([
+    getOutstandingByStudent(),
+    getAlertStatusForMemberships(
+      students.map((s) => s.memberships[0]?.id).filter((id): id is string => Boolean(id))
+    ),
+  ]);
+
   const nearExpiry: ExpiryStudentItem[] = [];
   const expired: ExpiryStudentItem[] = [];
 
@@ -308,12 +381,20 @@ export async function getStudentsDataByExpiry() {
     const diffMs = expiryStart.getTime() - todayStart.getTime();
     const daysDelta = Math.round(diffMs / (1000 * 60 * 60 * 24));
 
+    const alertKind = m.expiryDate < todayStart ? "expired" : "expiry_reminder";
+    const alertLog = (alertMap.get(m.id) ?? []).find(
+      (l) => l.kind === alertKind && l.expiryDate?.getTime() === m.expiryDate.getTime()
+    );
+
     const item: ExpiryStudentItem = {
       id: s.id,
       membershipId: m.id,
       name: s.name,
       phone: s.phone,
       email: s.email,
+      course: s.course,
+      pendingAmount: outstanding.get(s.id) ?? 0,
+      alertState: alertLog ? alertLog.status : "none",
       packageId: m.packageId,
       packageName:
         m.package.isCustom && m.customMonths
@@ -323,8 +404,8 @@ export async function getStudentsDataByExpiry() {
       daysDelta,
     };
 
-    // 1. Near Expiry: expires today through next 7 days
-    if (m.expiryDate >= todayStart && m.expiryDate <= sevenDaysEnd) {
+    // 1. Near Expiry: expires today through the next NEAR_EXPIRY_DAYS days
+    if (m.expiryDate >= todayStart && m.expiryDate <= nearExpiryEnd) {
       nearExpiry.push(item);
     }
 
@@ -396,6 +477,7 @@ export async function getAnalyticsData(
 
   const [
     transactionsInRange,
+    feesInRange,
     allPackages,
     totalStudents,
     activeStudents,
@@ -408,11 +490,14 @@ export async function getAnalyticsData(
         transactionDate: { gte: from, lte: to },
       },
       include: {
-        membership: {
-          include: { package: true },
-        },
+        membership: { select: { packageId: true } },
+        fee: { select: { packageId: true, type: true } },
       },
       orderBy: { transactionDate: "asc" },
+    }),
+    prisma.studentFee.findMany({
+      where: { billingDate: { gte: from, lte: to } },
+      select: { packageId: true },
     }),
     prisma.package.findMany({
       orderBy: [{ isCustom: "asc" }, { durationMonths: "asc" }],
@@ -493,15 +578,21 @@ export async function getAnalyticsData(
     });
   }
 
+  // A package counts as "sold" once per enrollment/renewal fee, not once per installment.
+  for (const fee of feesInRange) {
+    const pkgStat = packageStatsMap.get(fee.packageId);
+    if (pkgStat) pkgStat.count += 1;
+  }
+
   for (const tx of transactionsInRange) {
     const amt = Number(tx.amount);
     totalRevenue += amt;
     payingStudentIds.add(tx.studentId);
 
-    const pkg = tx.membership.package;
-    const pkgStat = packageStatsMap.get(pkg.id);
+    const pkgStat = packageStatsMap.get(tx.fee?.packageId ?? tx.membership.packageId);
     if (pkgStat) {
-      pkgStat.count += 1;
+      // Legacy payments recorded before fee tracking existed still count as a sale.
+      if (!tx.feeId && tx.type !== "installment") pkgStat.count += 1;
       pkgStat.revenue += amt;
     }
 
@@ -509,7 +600,7 @@ export async function getAnalyticsData(
     const bucket = dailyBuckets.get(dayKey);
     if (bucket) {
       bucket.revenue += amt;
-      if (tx.type === "renewal") {
+      if ((tx.fee?.type ?? tx.type) === "renewal") {
         bucket.renewalRevenue += amt;
       } else {
         bucket.newRevenue += amt;
