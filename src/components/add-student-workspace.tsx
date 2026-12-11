@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -9,10 +9,7 @@ import {
   ChevronRight,
   Eye,
   Filter,
-  IndianRupee,
   Loader2,
-  Pencil,
-  Save,
   Search,
   UserPlus,
   Users,
@@ -27,7 +24,6 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
   Select,
@@ -156,14 +152,7 @@ export function AddStudentWorkspace({
   packages,
   initialStudents,
 }: AddStudentWorkspaceProps) {
-  const [packageList, setPackageList] = useState<PackageOption[]>(packages);
-  const [showEditPrices, setShowEditPrices] = useState(false);
-  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>(() =>
-    Object.fromEntries(packages.map((p) => [p.id, String(p.defaultPrice)]))
-  );
-  const [savingPrices, setSavingPrices] = useState(false);
-
-  const defaultPkg = packageList[0];
+  const defaultPkg = packages[0];
   const todayStr = toDateInputValue(new Date());
   const defaultExpiryStr = defaultPkg
     ? toDateInputValue(calculateExpiryDate(new Date(), defaultPkg.durationMonths))
@@ -176,8 +165,10 @@ export function AddStudentWorkspace({
     course: "",
     heightCm: "",
     weightKg: "",
-    totalFee: defaultPkg ? String(defaultPkg.defaultPrice) : "1500",
-    amount: defaultPkg ? String(defaultPkg.defaultPrice) : "1500",
+    // Packages have no fixed price (fees are agreed per student, discounts are common),
+    // so the fee is always typed in by hand.
+    totalFee: "",
+    amount: "",
     paymentDueDate: todayStr,
     packageId: defaultPkg?.id ?? "",
     customMonths: "2",
@@ -201,8 +192,8 @@ export function AddStudentWorkspace({
   const balanceDue = Math.max(0, watchedTotalFee - watchedAmount);
 
   const selectedPackage = useMemo(
-    () => packageList.find((p) => p.id === watchedPkgId),
-    [packageList, watchedPkgId]
+    () => packages.find((p) => p.id === watchedPkgId),
+    [packages, watchedPkgId]
   );
 
   const [expiryManuallyEdited, setExpiryManuallyEdited] = useState(false);
@@ -280,53 +271,6 @@ export function AddStudentWorkspace({
     return () => clearTimeout(timer);
   }, [page, search, durationFilter, fetchStudents]);
 
-  const handleSavePackagePrices = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const payload = packageList.map((pkg) => ({
-      id: pkg.id,
-      defaultPrice: parseFloat(priceDrafts[pkg.id] ?? String(pkg.defaultPrice)),
-    }));
-
-    if (payload.some((p) => Number.isNaN(p.defaultPrice) || p.defaultPrice <= 0)) {
-      toast.error("All package prices must be valid numbers greater than ₹0");
-      return;
-    }
-
-    setSavingPrices(true);
-    try {
-      const res = await fetch("/api/packages", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ packages: payload }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        toast.error(json.error ?? "Failed to update prices");
-        return;
-      }
-
-      const updated: PackageOption[] = json.packages;
-      setPackageList(updated);
-      setPriceDrafts(
-        Object.fromEntries(updated.map((p) => [p.id, String(p.defaultPrice)]))
-      );
-
-      // Sync current form amount to the updated default price of selected package
-      const currentSelected = updated.find((p) => p.id === form.getValues("packageId"));
-      if (currentSelected) {
-        form.setValue("totalFee", String(currentSelected.defaultPrice));
-        form.setValue("amount", String(currentSelected.defaultPrice));
-      }
-
-      toast.success("Package prices updated (₹ INR)");
-      setShowEditPrices(false);
-    } catch {
-      toast.error("Network error while saving package prices");
-    } finally {
-      setSavingPrices(false);
-    }
-  };
-
   const onSubmit = async (values: AddStudentFormValues) => {
     setSubmitting(true);
     try {
@@ -385,83 +329,13 @@ export function AddStudentWorkspace({
             ADD STUDENT
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            type="button"
-            variant={showEditPrices ? "default" : "outline"}
-            size="sm"
-            onClick={() => setShowEditPrices((v) => !v)}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            {showEditPrices ? "Close Edit Price" : "Edit Package Prices"}
-          </Button>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Users className="h-4 w-4 text-primary" />
-            <span>
-              <strong className="text-foreground">{totalCount}</strong> matching members
-            </span>
-          </div>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Users className="h-4 w-4 text-primary" />
+          <span>
+            <strong className="text-foreground">{totalCount}</strong> matching members
+          </span>
         </div>
       </div>
-
-      {/* Edit Package Prices Section */}
-      {showEditPrices && (
-        <Card className="border-primary/40 bg-primary/5">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 font-display text-2xl tracking-wider">
-              <IndianRupee className="h-5 w-5 text-primary" />
-              EDIT PACKAGE PRICES (₹ INR)
-            </CardTitle>
-            <CardDescription>
-              Update default membership rates in INR. Changes immediately apply to new enrollments and renewals.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSavePackagePrices} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                {packageList.map((pkg) => (
-                  <div key={pkg.id} className="space-y-1.5">
-                    <Label>{pkg.name} (₹)</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="1"
-                      value={priceDrafts[pkg.id] ?? ""}
-                      onChange={(e) =>
-                        setPriceDrafts((prev) => ({
-                          ...prev,
-                          [pkg.id]: e.target.value,
-                        }))
-                      }
-                      required
-                    />
-                  </div>
-                ))}
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setPriceDrafts(
-                      Object.fromEntries(
-                        packageList.map((p) => [p.id, String(p.defaultPrice)])
-                      )
-                    );
-                    setShowEditPrices(false);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={savingPrices}>
-                  <Save className="h-4 w-4" />
-                  {savingPrices ? "Saving..." : "Save Package Prices"}
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      )}
 
       {/* Add Student Form Card */}
       <Card>
@@ -638,20 +512,15 @@ export function AddStudentWorkspace({
                         onValueChange={(val) => {
                           field.onChange(val);
                           setExpiryManuallyEdited(false);
-                          const pkg = packageList.find((p) => p.id === val);
-                          if (pkg) {
-                            form.setValue("totalFee", String(pkg.defaultPrice));
-                            form.setValue("amount", String(pkg.defaultPrice));
-                          }
                         }}
                       >
                         <SelectTrigger>
                           <SelectValue placeholder="Select package" />
                         </SelectTrigger>
                         <SelectContent>
-                          {packageList.map((pkg) => (
+                          {packages.map((pkg) => (
                             <SelectItem key={pkg.id} value={pkg.id}>
-                              {pkg.name} ({formatCurrency(pkg.defaultPrice)})
+                              {pkg.name}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -734,8 +603,11 @@ export function AddStudentWorkspace({
                     <FormItem>
                       <FormLabel>Total Course Fee (₹)</FormLabel>
                       <FormControl>
-                        <Input type="number" step="0.01" min="0.01" placeholder="1500.00" {...field} />
+                        <Input type="number" step="0.01" min="0.01" placeholder="Agreed fee" {...field} />
                       </FormControl>
+                      <p className="text-[11px] text-muted-foreground">
+                        Final amount after any discount.
+                      </p>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -795,22 +667,24 @@ export function AddStudentWorkspace({
                 )}
               </div>
 
-              <div
-                className={`rounded-lg border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2 ${
-                  balanceDue > 0
-                    ? "border-amber-500/30 bg-amber-500/5 text-amber-200"
-                    : "border-emerald-500/25 bg-emerald-500/5 text-emerald-300"
-                }`}
-              >
-                <span>
-                  {balanceDue > 0
-                    ? "Balance will be added to Pending Payments"
-                    : "Fully paid — no pending balance"}
-                </span>
-                <span className="font-semibold">
-                  Remaining: {formatCurrency(balanceDue)}
-                </span>
-              </div>
+              {watchedTotalFee > 0 && (
+                <div
+                  className={`rounded-lg border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2 ${
+                    balanceDue > 0
+                      ? "border-amber-500/30 bg-amber-500/5 text-amber-200"
+                      : "border-emerald-500/25 bg-emerald-500/5 text-emerald-300"
+                  }`}
+                >
+                  <span>
+                    {balanceDue > 0
+                      ? "Balance will be added to Pending Payments"
+                      : "Fully paid — no pending balance"}
+                  </span>
+                  <span className="font-semibold">
+                    Remaining: {formatCurrency(balanceDue)}
+                  </span>
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-2">
                 <Button
@@ -1063,7 +937,7 @@ export function AddStudentWorkspace({
         studentId={profileStudentId}
         open={profileOpen}
         onOpenChange={setProfileOpen}
-        packages={packageList}
+        packages={packages}
         onUpdated={() => fetchStudents(page, search, durationFilter)}
       />
     </div>

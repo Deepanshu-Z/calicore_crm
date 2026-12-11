@@ -44,19 +44,38 @@ export const PAYMENT_METHOD_VALUES = PAYMENT_METHOD_OPTIONS.map((p) => p.value) 
   ...PaymentMethodValue[],
 ];
 
-export const EXPENSE_CATEGORIES = [
-  "Rent",
-  "Electricity",
-  "Water",
-  "Internet & Phone",
-  "Equipment",
-  "Maintenance & Repairs",
-  "Cleaning & Supplies",
-  "Marketing",
-  "Software & Subscriptions",
-  "Taxes & Fees",
-  "Miscellaneous",
+/** Age bands used by the Students Analytics filters and breakdowns (ordered youngest first). */
+export const AGE_GROUPS = [
+  { value: "under_18", label: "Under 18", min: 0, max: 17 },
+  { value: "18_25", label: "18–25", min: 18, max: 25 },
+  { value: "26_35", label: "26–35", min: 26, max: 35 },
+  { value: "36_50", label: "36–50", min: 36, max: 50 },
+  { value: "above_50", label: "Above 50", min: 51, max: Number.POSITIVE_INFINITY },
 ] as const;
+
+export type AgeGroupValue = (typeof AGE_GROUPS)[number]["value"];
+
+export function ageGroupOf(age: number): AgeGroupValue {
+  return (AGE_GROUPS.find((g) => age >= g.min && age <= g.max) ?? AGE_GROUPS[AGE_GROUPS.length - 1]).value;
+}
+
+export function ageGroupLabel(value: string): string {
+  return AGE_GROUPS.find((g) => g.value === value)?.label ?? value;
+}
+
+/** A student's membership status as of today. */
+export const STUDENT_STATUS_OPTIONS = [
+  { value: "active", label: "Active" },
+  { value: "near_expiry", label: "Expiring soon" },
+  { value: "expired", label: "Expired" },
+  { value: "no_plan", label: "No plan" },
+] as const;
+
+export type StudentStatus = (typeof STUDENT_STATUS_OPTIONS)[number]["value"];
+
+export function studentStatusLabel(value: string): string {
+  return STUDENT_STATUS_OPTIONS.find((s) => s.value === value)?.label ?? value;
+}
 
 export type FeeStatus = "pending" | "partially_paid" | "paid";
 

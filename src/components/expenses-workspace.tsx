@@ -49,7 +49,7 @@ import {
   readJson,
 } from "@/components/finance/shared";
 import type { ExpenseRow } from "@/lib/finance";
-import { EXPENSE_CATEGORIES, paymentMethodLabel } from "@/lib/constants";
+import { paymentMethodLabel } from "@/lib/constants";
 import {
   downloadCsv,
   formatCurrency,
@@ -136,7 +136,9 @@ function ExpenseForm({
             list="expense-category-options"
             value={values.category}
             onChange={(e) => set("category", e.target.value)}
-            placeholder="Pick or type a category"
+            placeholder="Type your own category"
+            maxLength={60}
+            autoComplete="off"
             required
           />
           <datalist id="expense-category-options">
@@ -223,7 +225,10 @@ export function ExpensesWorkspace({
   const [editing, setEditing] = useState<ExpenseRow | null>(null);
   const mounted = useRef(false);
 
-  const categories = Array.from(new Set([...EXPENSE_CATEGORIES, ...initialCategories])).sort();
+  // No preset categories: the gym types its own. Suggestions and the filter list
+  // only categories that have actually been used.
+  const [knownCategories, setKnownCategories] = useState<string[]>(initialCategories);
+  const categories = [...knownCategories].sort((a, b) => a.localeCompare(b));
 
   const load = useCallback(async (m: string, cat: string, st: string) => {
     setLoading(true);
@@ -275,6 +280,12 @@ export function ExpensesWorkspace({
         return false;
       }
       toast.success(id ? "Expense updated" : `Expense added: ${values.name}`);
+      const usedCategory = values.category.trim();
+      setKnownCategories((prev) =>
+        prev.some((c) => c.toLowerCase() === usedCategory.toLowerCase())
+          ? prev
+          : [...prev, usedCategory]
+      );
       refresh();
       return true;
     } catch {

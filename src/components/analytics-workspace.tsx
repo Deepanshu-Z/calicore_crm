@@ -166,7 +166,7 @@ export function AnalyticsWorkspace({
               Performance Intelligence
             </p>
             <h1 className="font-display text-4xl sm:text-5xl tracking-wider text-foreground mt-1">
-              ANALYTICS
+              REVENUE ANALYTICS
             </h1>
           </div>
 

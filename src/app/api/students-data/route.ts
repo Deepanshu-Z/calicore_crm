@@ -1,21 +1,22 @@
 import { NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth";
+import { requireSession, serverError } from "@/lib/api-auth";
 import { getStudentsDataByExpiry } from "@/lib/gym-queries";
+import { getStudentsMonthData } from "@/lib/student-insights";
+import { currentMonthKey, isValidMonthKey } from "@/lib/finance";
 
-export async function GET() {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+export async function GET(request: Request) {
+  const { error } = await requireSession();
+  if (error) return error;
+
+  const monthParam = new URL(request.url).searchParams.get("month");
+  const month = isValidMonthKey(monthParam) ? monthParam : currentMonthKey();
 
   try {
-    const data = await getStudentsDataByExpiry();
-    return NextResponse.json(data);
-  } catch (error) {
-    console.error("GET /api/students-data error:", error);
-    return NextResponse.json(
-      { error: "Failed to load expiry lists" },
-      { status: 500 }
-    );
+    // Sequential on purpose: both sync expired memberships first.
+    const lists = await getStudentsDataByExpiry();
+    const monthly = await getStudentsMonthData(month);
+    return NextResponse.json({ ...lists, monthly });
+  } catch (err) {
+    return serverError("GET /api/students-data", err, "Failed to load students data");
   }
 }

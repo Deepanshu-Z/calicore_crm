@@ -118,7 +118,6 @@ export async function getPackages() {
     id: p.id,
     name: p.name,
     durationMonths: p.durationMonths,
-    defaultPrice: Number(p.defaultPrice),
     isCustom: p.isCustom,
   }));
 }

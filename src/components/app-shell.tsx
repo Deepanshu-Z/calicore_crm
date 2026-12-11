@@ -11,6 +11,7 @@ import {
   LineChart,
   LogOut,
   MessageCircle,
+  PieChart,
   Receipt,
   ShieldCheck,
   UserPlus,
@@ -46,6 +47,7 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
     items: [
       { title: "Add Student", href: "/", icon: UserPlus },
       { title: "Students Data", href: "/students-data", icon: Users },
+      { title: "Students Analytics", href: "/student-analytics", icon: PieChart },
       { title: "Pending Payments", href: "/payments", icon: IndianRupee },
     ],
   },
@@ -55,7 +57,7 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
       { title: "Profit & Loss", href: "/profit-loss", icon: LineChart, adminOnly: true },
       { title: "Expenses", href: "/expenses", icon: Receipt },
       { title: "Staff & Salaries", href: "/staff", icon: Briefcase, adminOnly: true },
-      { title: "Analytics", href: "/analytics", icon: BarChart3 },
+      { title: "Revenue Analytics", href: "/analytics", icon: BarChart3 },
     ],
   },
   {

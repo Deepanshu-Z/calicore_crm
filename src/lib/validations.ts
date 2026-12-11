@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   COURSE_VALUES,
-  EXPENSE_CATEGORIES,
   GENDER_VALUES,
   PAYMENT_METHOD_VALUES,
 } from "@/lib/constants";
@@ -130,20 +129,6 @@ export const updateStudentSchema = z.object({
     .optional(),
 });
 
-export const updatePackagePricesSchema = z.object({
-  packages: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        defaultPrice: z.coerce
-          .number()
-          .positive("Price must be greater than 0")
-          .max(1000000),
-      })
-    )
-    .min(1),
-});
-
 export const renewMembershipSchema = z
   .object({
     packageId: z.string().min(1, "Select a package"),
@@ -181,12 +166,12 @@ export const updateFeeSchema = z.object({
 export const expenseSchema = z
   .object({
     name: z.string().trim().min(2, "Expense name must be at least 2 characters").max(120),
+    // Free text: the gym types its own categories (no preset list).
     category: z
-      .string()
+      .string({ error: "Enter a category" })
       .trim()
-      .min(2, "Select or enter a category")
-      .max(60)
-      .default(EXPENSE_CATEGORIES[EXPENSE_CATEGORIES.length - 1]),
+      .min(2, "Enter a category (at least 2 characters)")
+      .max(60, "Category cannot exceed 60 characters"),
     amount: z.coerce
       .number()
       .positive("Expense amount must be greater than 0")

@@ -34,7 +34,6 @@ export interface PackageOption {
   id: string;
   name: string;
   durationMonths: number;
-  defaultPrice: number;
   isCustom: boolean;
 }
 
@@ -85,12 +84,9 @@ function RenewDialogForm({
   const [customMonths, setCustomMonths] = useState<number>(
     Math.max(1, defaultPkg?.durationMonths ?? 1)
   );
-  const [totalFee, setTotalFee] = useState<string>(
-    defaultPkg ? String(defaultPkg.defaultPrice) : ""
-  );
-  const [amount, setAmount] = useState<string>(
-    defaultPkg ? String(defaultPkg.defaultPrice) : ""
-  );
+  // No fixed package prices: the fee is agreed per student (discounts are common).
+  const [totalFee, setTotalFee] = useState<string>("");
+  const [amount, setAmount] = useState<string>("");
   const [paymentDueDate, setPaymentDueDate] = useState<string>(
     toDateInputValue(new Date())
   );
@@ -107,8 +103,6 @@ function RenewDialogForm({
     setPackageId(nextPkgId);
     const pkg = packages.find((p) => p.id === nextPkgId);
     if (!pkg) return;
-    setTotalFee(String(pkg.defaultPrice));
-    setAmount(String(pkg.defaultPrice));
     const months = pkg.isCustom ? customMonths : pkg.durationMonths;
     const currentExpiry = student.currentExpiry
       ? new Date(student.currentExpiry)
@@ -216,7 +210,7 @@ function RenewDialogForm({
             <SelectContent>
               {packages.map((pkg) => (
                 <SelectItem key={pkg.id} value={pkg.id}>
-                  {pkg.name} — {formatCurrency(pkg.defaultPrice)}
+                  {pkg.name}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -247,6 +241,7 @@ function RenewDialogForm({
               min="0.01"
               value={totalFee}
               onChange={(e) => setTotalFee(e.target.value)}
+              placeholder="Agreed fee"
               required
             />
           </div>
